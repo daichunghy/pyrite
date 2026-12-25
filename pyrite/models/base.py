@@ -33,6 +33,31 @@ def _utcnow() -> datetime:
 # so the write path can tell "unset" from "deliberately 5".
 DEFAULT_IMPORTANCE = 5
 
+# Sentinel for `_raw_metadata`: distinguishes "the source file had no
+# `metadata:` key" from "it had one whose value was `null`".
+_NO_RAW_METADATA = object()
+
+
+def split_frontmatter_metadata(
+    meta: Mapping[str, Any], known_keys: frozenset[str]
+) -> tuple[dict[str, Any], frozenset[str], dict[str, Any], Any]:
+    """Split frontmatter metadata into merged, nested-only, shadowed, and raw values.
+
+    `metadata.k` is a second spelling of field `k` (Andon #994, decision A), so
+    on a collision the top-level spelling wins; the shadowed nested value is
+    returned separately so saves lose nothing (#1001, decision 4). When the file
+    carries a non-mapping `metadata:` value (including `null`), it is returned
+    in the fourth slot instead of `_NO_RAW_METADATA` so saves can write it back.
+    """
+    has_raw = "metadata" in meta and not isinstance(meta.get("metadata"), Mapping)
+    raw_metadata = meta.get("metadata") if has_raw else _NO_RAW_METADATA
+    explicit_metadata = dict(meta["metadata"]) if isinstance(meta.get("metadata"), Mapping) else {}
+    extra_metadata = {k: v for k, v in meta.items() if k not in known_keys}
+    merged = {**explicit_metadata, **extra_metadata}
+    nested_keys = frozenset(k for k in explicit_metadata if k not in extra_metadata)
+    shadowed = {k: v for k, v in explicit_metadata.items() if k in extra_metadata}
+    return merged, nested_keys, shadowed, raw_metadata
+
 
 def lifecycle_validation_error(value: Any) -> dict[str, Any] | None:
     """The same lifecycle rule for writes and QA's file-value checks."""

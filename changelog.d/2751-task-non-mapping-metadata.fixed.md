@@ -1,0 +1,1 @@
+`TaskEntry` now keeps `metadata: null` (and other non-mapping `metadata:` values) verbatim on save using the shared `_NO_RAW_METADATA` sentinel and `split_frontmatter_metadata` helper from `pyrite/models/base.py` (#2751).

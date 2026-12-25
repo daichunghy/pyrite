@@ -1026,3 +1026,34 @@ class TestMCPTaskCreateTags:
         )
         assert result.get("error_code") == "VALIDATION_FAILED"
         assert expected_err in result.get("error", "").lower()
+
+
+class TestTaskNonMappingMetadata:
+    @pytest.mark.parametrize("value", [None, "owner", ["owner"], 7, True])
+    def test_task_non_mapping_metadata_is_kept_verbatim(self, value):
+        from pyrite.models.task import TaskEntry
+
+        meta = {
+            "id": "task-raw-meta",
+            "type": "task",
+            "title": "Raw metadata task",
+            "metadata": value,
+        }
+
+        entry = TaskEntry.from_frontmatter(meta, "body")
+        out = entry.to_frontmatter()
+
+        assert entry.metadata == {}
+        assert "metadata" in out
+        assert out["metadata"] == value
+
+    def test_task_absent_metadata_is_not_emitted(self):
+        from pyrite.models.task import TaskEntry
+
+        meta = {"id": "task-no-meta", "type": "task", "title": "No metadata task"}
+
+        entry = TaskEntry.from_frontmatter(meta, "body")
+        out = entry.to_frontmatter()
+
+        assert entry.metadata == {}
+        assert "metadata" not in out
