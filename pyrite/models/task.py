@@ -1,10 +1,10 @@
 """Task entry type and workflow definitions."""
 
 import logging
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+from .base import NO_RAW_METADATA, split_metadata
 from .core_types import NoteEntry
 from .protocols import Assignable, Parentable, Prioritizable, Statusable, Temporal
 
@@ -581,7 +581,7 @@ class TaskEntry(Assignable, Temporal, Statusable, Prioritizable, Parentable, Not
         default_factory=dict, init=False, repr=False, compare=False
     )
     # A non-mapping value read from the file, kept outside the modeled bag.
-    _raw_metadata: Any = field(default=None, init=False, repr=False, compare=False)
+    _raw_metadata: Any = field(default=NO_RAW_METADATA, init=False, repr=False, compare=False)
 
     #: Written by TaskService (claim, checkpoint, transitions), never by a
     #: caller's field update: the audit trail must say what really happened.
@@ -651,7 +651,7 @@ class TaskEntry(Assignable, Temporal, Statusable, Prioritizable, Parentable, Not
             # A key the source spelled twice: its nested value stays nested
             # beside the promoted top-level one (decision 4: lose nothing).
             meta["metadata"] = dict(self._shadowed_nested)
-        elif self._raw_metadata is not None:
+        elif self._raw_metadata is not NO_RAW_METADATA:
             meta["metadata"] = self._raw_metadata
         return meta
 
@@ -662,17 +662,8 @@ class TaskEntry(Assignable, Temporal, Statusable, Prioritizable, Parentable, Not
         parent = meta.get("parent", "") or meta.get("parent_task", "")
         # Collect any top-level frontmatter keys this schema doesn't know
         # about into metadata, so a round-trip load->save doesn't drop them.
-        # `metadata.k` is a second spelling of field `k` (Andon #994, decision
-        # A), so on a collision the field's own name wins, as it does for a
-        # declared field; the double spelling is reported by `index health`
-        # and `qa validate`, and an update of that field is refused.
-        raw_metadata = meta.get("metadata")
-        explicit_metadata = raw_metadata if isinstance(raw_metadata, Mapping) else {}
-        extra_metadata = {k: v for k, v in meta.items() if k not in _TASK_KNOWN_KEYS}
-        kwargs["metadata"] = {**explicit_metadata, **extra_metadata}
-        # The nested value of a key spelled twice is kept, so a save loses
-        # nothing (#1001, decision 4); `to_frontmatter` writes it back nested.
-        shadowed = {k: v for k, v in explicit_metadata.items() if k in extra_metadata}
+        split = split_metadata(meta, _TASK_KNOWN_KEYS)
+        kwargs["metadata"] = split.merged
         entry = cls(
             **kwargs,
             status=meta.get("status", "open"),
@@ -693,7 +684,6 @@ class TaskEntry(Assignable, Temporal, Statusable, Prioritizable, Parentable, Not
             agent_context=meta.get("agent_context", {}) or {},
             status_change_log=meta.get("status_change_log", []) or [],
         )
-        entry._shadowed_nested = shadowed
-        if not isinstance(raw_metadata, Mapping):
-            entry._raw_metadata = raw_metadata
+        entry._shadowed_nested = split.shadowed
+        entry._raw_metadata = split.raw
         return entry

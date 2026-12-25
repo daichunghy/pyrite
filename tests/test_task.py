@@ -1026,3 +1026,20 @@ class TestMCPTaskCreateTags:
         )
         assert result.get("error_code") == "VALIDATION_FAILED"
         assert expected_err in result.get("error", "").lower()
+
+
+@pytest.mark.parametrize("value", [None, "owner", ["owner"], 7, True])
+def test_a_non_mapping_metadata_value_survives_a_task_round_trip(value):
+    """A save wrote every one of these back but `null`, which vanished (#2751)."""
+    meta = {"id": "task-raw", "type": "task", "title": "T", "metadata": value}
+
+    out = TaskEntry.from_frontmatter(meta, "body").to_frontmatter()
+
+    assert "metadata" in out and out["metadata"] == value, out
+
+
+def test_a_task_without_metadata_does_not_gain_the_key():
+    meta = {"id": "task-bare", "type": "task", "title": "T"}
+
+    assert "metadata" not in TaskEntry.from_frontmatter(meta, "body").to_frontmatter()
+    assert "metadata" not in TaskEntry(id="task-new", title="T").to_frontmatter()

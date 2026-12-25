@@ -6,11 +6,10 @@ Custom fields live in self.metadata and round-trip through frontmatter.
 """
 
 import logging
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from .base import Entry
+from .base import NO_RAW_METADATA, Entry, split_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -34,10 +33,6 @@ _KNOWN_KEYS = {
     "importance",
     "lifecycle",
 }
-
-# Sentinel for `GenericEntry._raw_metadata`: distinguishes "the source file had
-# no `metadata:` key" from "it had one whose value was `null`".
-_NO_RAW_METADATA = object()
 
 
 @dataclass
@@ -70,7 +65,7 @@ class GenericEntry(Entry):
     # and the next save would delete the author's value; keeping it here makes
     # the round trip faithful. Private bookkeeping, declared like
     # `_nested_metadata_keys`.
-    _raw_metadata: Any = field(default=_NO_RAW_METADATA, init=False, repr=False, compare=False)
+    _raw_metadata: Any = field(default=NO_RAW_METADATA, init=False, repr=False, compare=False)
 
     # The nested value of a key the source spells twice (`rank: 1` and
     # `metadata: {rank: 2}`): the model reads the top-level spelling (Andon
@@ -111,7 +106,7 @@ class GenericEntry(Entry):
                 promoted[key] = value
         if nested:
             meta["metadata"] = nested
-        elif self._raw_metadata is not _NO_RAW_METADATA:
+        elif self._raw_metadata is not NO_RAW_METADATA:
             # A non-mapping `metadata:` value from the source file; write it
             # back unchanged so a save does not delete it.
             meta["metadata"] = self._raw_metadata
@@ -130,24 +125,16 @@ class GenericEntry(Entry):
         # the file back as `type: event`; it is now treated as empty for
         # `self.metadata` and kept verbatim in `_raw_metadata` so the save can
         # write the author's value back.
-        raw_metadata = meta.get("metadata")
-        if "metadata" in meta and not isinstance(raw_metadata, Mapping):
+        split = split_metadata(meta, _KNOWN_KEYS)
+        if split.raw is not NO_RAW_METADATA:
             logger.warning(
                 "%s %r: `metadata` frontmatter is %s, not a mapping; ignoring it for"
                 " `metadata` and writing the value back verbatim",
                 cls.__name__,
                 meta.get("id", ""),
-                type(raw_metadata).__name__,
+                type(split.raw).__name__,
             )
-        explicit_metadata = dict(raw_metadata) if isinstance(raw_metadata, Mapping) else {}
-
-        # Collect unknown frontmatter keys into metadata
-        extra_metadata = {k: v for k, v in meta.items() if k not in _KNOWN_KEYS}
-        # Merge: `metadata.k` is a second spelling of field `k` (Andon #994,
-        # decision A), so on a collision the field's own name wins, as it does
-        # for a declared field. The double spelling is reported by `index
-        # health` and `qa validate`; an update of that field is refused.
-        kw["metadata"] = {**explicit_metadata, **extra_metadata}
+        kw["metadata"] = split.merged
 
         kw["lifecycle"] = meta.get("lifecycle", "active")
         kw["_entry_type"] = meta.get("type", "note")
@@ -156,14 +143,11 @@ class GenericEntry(Entry):
         # to_frontmatter puts exactly them back nested and promotes the rest
         # (#149). Set after construction: it is private bookkeeping, not a field
         # the YAML layer should fill (mirrors Entry's `_absent_default_keys`).
-        entry._nested_metadata_keys = frozenset(
-            k for k in explicit_metadata if k not in extra_metadata
-        )
-        entry._shadowed_nested = {k: v for k, v in explicit_metadata.items() if k in extra_metadata}
-        if "metadata" in meta and not isinstance(raw_metadata, Mapping):
-            # Not modelling it as `self.metadata` must not mean losing it:
-            # `metadata` is in `_BASE_CONSUMED_KEYS`, so
-            # `capture_extra_frontmatter` will not carry it either. The save
-            # path writes this back unchanged.
-            entry._raw_metadata = raw_metadata
+        entry._nested_metadata_keys = split.nested_only
+        entry._shadowed_nested = split.shadowed
+        # Not modelling a non-mapping value as `self.metadata` must not mean
+        # losing it: `metadata` is in `_BASE_CONSUMED_KEYS`, so
+        # `capture_extra_frontmatter` will not carry it either. The save path
+        # writes this back unchanged.
+        entry._raw_metadata = split.raw
         return entry

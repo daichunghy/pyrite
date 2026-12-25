@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from functools import cache
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, NamedTuple
 
 from ..exceptions import EntryTypeError, json_safe_value
 from ..schema import Link, Provenance, Source, validate_importance
@@ -144,6 +144,42 @@ def _always_written_keys(cls: type) -> frozenset[str]:
     discoverable.
     """
     return frozenset(_pristine_frontmatter(cls))
+
+
+# "The source file had no `metadata:` key", as distinct from `metadata: null`,
+# which a save has to write back (#2751).
+NO_RAW_METADATA = object()
+
+
+class MetadataSplit(NamedTuple):
+    """A file's frontmatter, split into the parts of a `metadata` bag."""
+
+    #: Nested `metadata:` keys and unknown top-level keys, one mapping.
+    merged: dict[str, Any]
+    #: Keys that are spelled only under `metadata:`.
+    nested_only: frozenset[str]
+    #: Nested values of keys that are also spelled at the top level.
+    shadowed: dict[str, Any]
+    #: A `metadata:` value that is not a mapping, else `NO_RAW_METADATA`.
+    raw: Any
+
+
+def split_metadata(meta: dict[str, Any], known_keys: set[str]) -> MetadataSplit:
+    """Split `meta` for an entry class that keeps unknown keys in `metadata`.
+
+    `metadata.k` is a second spelling of field `k` (Andon #994, decision A), so
+    on a collision the field's own name wins and the nested value is kept in
+    `shadowed` for the save to write back (#1001, decision 4).
+    """
+    raw = meta.get("metadata", NO_RAW_METADATA)
+    explicit = dict(raw) if isinstance(raw, Mapping) else {}
+    extra = {k: v for k, v in meta.items() if k not in known_keys}
+    return MetadataSplit(
+        merged={**explicit, **extra},
+        nested_only=frozenset(k for k in explicit if k not in extra),
+        shadowed={k: v for k, v in explicit.items() if k in extra},
+        raw=NO_RAW_METADATA if isinstance(raw, Mapping) else raw,
+    )
 
 
 def capture_extra_frontmatter(entry: "Entry", meta: dict[str, Any]) -> None:
