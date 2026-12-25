@@ -468,6 +468,11 @@ def test_search_error_json_is_clean_structured_error(cli_env):
     assert "simulated index failure" in data["error"]
     # Must NOT leak fallback file-search results into the JSON payload.
     assert data["results"] == []
+    assert (data["query"], data["count"]) == ("Test", 0)
+    # The standard error shape (docs/json-contracts.md), beside those keys (#2928).
+    assert data["error_code"] == "INTERNAL_ERROR"
+    assert data["retryable"] is False
+    assert "pyrite index health" in data["suggestion"]
 
 
 @pytest.mark.cli

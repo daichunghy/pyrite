@@ -514,20 +514,23 @@ def register_search_command(app: typer.Typer):
                     raise typer.Exit(1)
                 cli_error(str(e), output_format, error_code="VALIDATION_FAILED", retryable=False)
             if output_format != "rich":
-                import json
+                from ..utils.errors import cli_error
 
-                typer.echo(
-                    json.dumps(
-                        {
-                            "query": query,
-                            "count": 0,
-                            "results": [],
-                            "error": str(e),
-                            "error_type": type(e).__name__,
-                        }
-                    )
+                # `query`, `count`, `results` and `error_type` were in this
+                # answer before it took the standard shape; they stay (#2928).
+                cli_error(
+                    str(e),
+                    output_format,
+                    error_code="INTERNAL_ERROR",
+                    suggestion="Run `pyrite index health`; `pyrite -vv search ...` logs the traceback.",
+                    retryable=False,
+                    extra={
+                        "query": query,
+                        "count": 0,
+                        "results": [],
+                        "error_type": type(e).__name__,
+                    },
                 )
-                raise typer.Exit(1)
             console.print(
                 markup_line("[red]Search error ({}):[/red]", type(e).__name__), literal(e)
             )
